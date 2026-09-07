@@ -38,7 +38,7 @@ export function auditAchievement(achievementId, data) {
  */
 export function updateAchievementInfo(achievementId, data) {
   return request({
-    url: `/leader/achievement/${achievementId}`,
+    url: `/leader/achievements/${achievementId}`,
     method: 'put',
     data
   })
@@ -80,10 +80,15 @@ export function getLeaderStatistics() {
  * 导出成果报表
  */
 export function exportAchievements(params) {
+  const finalParams = { ...params }
+  if (Array.isArray(finalParams.achievement_ids)) {
+    finalParams.achievement_ids = finalParams.achievement_ids.join(',')
+  }
+
   return request({
     url: '/leader/export',
     method: 'get',
-    params,
+    params: finalParams,
     responseType: 'blob'
   })
 }

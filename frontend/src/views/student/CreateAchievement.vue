@@ -302,6 +302,7 @@ const loadEditData = async () => {
         fileList.value = achievement.evidence_files.map((filePath, index) => ({
           name: filePath.split('/').pop(),
           url: filePath.startsWith('http') ? filePath : `${fileBase}${filePath}`,
+          size: 0,
           uid: index
         }))
       }
@@ -343,7 +344,7 @@ const beforeUpload = (file) => {
   }
   
   // 检查总文件大小
-  const totalSize = fileList.value.reduce((total, file) => total + file.size, 0) + file.size
+  const totalSize = fileList.value.reduce((total, file) => total + (Number(file.size) || 0), 0) + file.size
   if (totalSize / 1024 / 1024 > 50) {
     ElMessage.error('所有文件总大小不能超过 50MB!')
     return false

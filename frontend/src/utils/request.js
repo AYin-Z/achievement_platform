@@ -42,14 +42,34 @@ service.interceptors.response.use(
       
       switch (status) {
         case 401: {
+          const originalRequest = error.config || {}
+
+          // 刷新接口本身失败时，直接退出，避免无限递归重试
+          if (originalRequest.url?.includes('/auth/refresh')) {
+            const userStore = useUserStore()
+            ElMessage.error('登录已过期，请重新登录')
+            userStore.logout()
+            router.push('/login')
+            return Promise.reject(error)
+          }
+
+          if (originalRequest._retry) {
+            const userStore = useUserStore()
+            ElMessage.error('登录已过期，请重新登录')
+            userStore.logout()
+            router.push('/login')
+            return Promise.reject(error)
+          }
+
           // Token过期或无效
           const userStore = useUserStore()
           
           // 尝试刷新token
           try {
+            originalRequest._retry = true
             await userStore.refreshAccessToken()
             // 重新发送原请求
-            return service.request(error.config)
+            return service.request(originalRequest)
           } catch (refreshError) {
             // 刷新失败，跳转到登录页
             ElMessage.error('登录已过期，请重新登录')

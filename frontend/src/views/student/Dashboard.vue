@@ -107,7 +107,7 @@
 import { ref, reactive, onMounted, nextTick } from 'vue'
 import { useUserStore } from '@/stores/user'
 import { useConfigStore } from '@/stores/config'
-import { getStatistics } from '@/api/student'
+import { getStatistics, exportAchievements as exportStudentAchievements } from '@/api/student'
 import { ElMessage } from 'element-plus'
 import { 
   Plus, 
@@ -237,8 +237,20 @@ const refreshData = () => {
 }
 
 // 导出数据
-const exportData = () => {
-  ElMessage.info('导出功能开发中...')
+const exportData = async () => {
+  try {
+    const response = await exportStudentAchievements()
+    const blob = new Blob([response.data])
+    const url = window.URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `我的成果_${new Date().toISOString().split('T')[0]}.xlsx`
+    link.click()
+    window.URL.revokeObjectURL(url)
+    ElMessage.success('导出成功')
+  } catch (error) {
+    ElMessage.error('导出失败')
+  }
 }
 
 // 组件挂载时获取数据

@@ -1,9 +1,10 @@
-from flask import Blueprint, request, jsonify
+from flask import Blueprint, request, jsonify, send_file
 from flask_jwt_extended import jwt_required, get_jwt_identity
 from app.models.user import User
 from app.models.achievement import Achievement
 from app.models.audit_log import AuditLog
 from app import db
+from app.utils.excel_export import build_excel_workbook
 
 leader_bp = Blueprint('leader', __name__)
 
@@ -37,10 +38,12 @@ def get_pending_achievements():
             query = query.filter_by(status='pending')
         
         # 排序
+        allowed_sort_fields = {'created_at', 'updated_at', 'award_date', 'status'}
+        sort_column = getattr(Achievement, sort_by) if sort_by in allowed_sort_fields else Achievement.created_at
         if sort_order == 'desc':
-            query = query.order_by(getattr(Achievement, sort_by).desc())
+            query = query.order_by(sort_column.desc())
         else:
-            query = query.order_by(getattr(Achievement, sort_by))
+            query = query.order_by(sort_column)
         
         # 分页查询
         achievements = query.paginate(
@@ -384,10 +387,52 @@ def export_achievements():
         
         if not user or user.role != 'team_leader':
             return jsonify({'message': '权限不足'}), 403
-        
-        # 这里可以实现Excel导出功能
-        # 暂时返回成功消息
-        return jsonify({'message': '导出功能开发中'}), 200
+
+        raw_ids = request.args.get('achievement_ids', '')
+        achievement_ids = [item.strip() for item in raw_ids.split(',') if item.strip()]
+
+        query = Achievement.query.filter_by(leader_id=current_user_id)
+        if achievement_ids:
+            query = query.filter(Achievement.achievement_id.in_(achievement_ids))
+
+        achievements = query.order_by(Achievement.created_at.desc()).all()
+
+        # 复用成果导出字段，按队长范围导出
+        achievement_rows = []
+        for achievement in achievements:
+            class_info = achievement.class_info
+            submitter = achievement.submitter
+            achievement_rows.append([
+                achievement.title,
+                achievement.type_display,
+                achievement.level_display,
+                achievement.award_date.isoformat() if achievement.award_date else '',
+                class_info.class_name if class_info else '',
+                class_info.college if class_info else '',
+                user.name,
+                submitter.name if submitter else '',
+                achievement.supervisor or '',
+                '，'.join(achievement.members or []),
+                achievement.status_display,
+                '是' if achievement.is_public else '否',
+                achievement.description or '',
+                achievement.remarks or '',
+                achievement.created_at.isoformat() if achievement.created_at else '',
+            ])
+
+        stream = build_excel_workbook([
+            (
+                '成果数据',
+                ['成果名称', '类型', '级别', '获奖时间', '班级', '学院', '队长', '提交人', '指导教师', '成员', '状态', '公开', '描述', '备注', '创建时间'],
+                achievement_rows,
+            )
+        ])
+        return send_file(
+            stream,
+            as_attachment=True,
+            download_name='队长成果导出.xlsx',
+            mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+        )
         
     except Exception as e:
         return jsonify({'message': f'导出失败: {str(e)}'}), 500

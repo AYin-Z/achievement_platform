@@ -1,9 +1,12 @@
-from flask import Blueprint, request, jsonify
+import os
+
+from flask import Blueprint, request, jsonify, current_app, send_file
 from flask_jwt_extended import jwt_required, get_jwt_identity
 from datetime import datetime
 from app.models.user import User
 from app.models import AuditLog, Achievement, Class
 from app import db
+from app.utils.excel_export import build_excel_workbook
 
 student_bp = Blueprint('student', __name__)
 
@@ -44,7 +47,13 @@ def get_my_achievements():
             'achievements': [
                 {
                     **achievement.to_dict(),
-                    'comment': (auditlog.comment if (auditlog := AuditLog.query.filter_by(achievement_id=achievement.achievement_id).first()) else ''),
+                    'comment': (
+                        latest_log.comment
+                        if (latest_log := AuditLog.query.filter_by(
+                            achievement_id=achievement.achievement_id
+                        ).order_by(AuditLog.audit_time.desc()).first())
+                        else ''
+                    ),
                 }
                 for achievement in achievements.items
             ],
@@ -82,12 +91,21 @@ def create_achievement():
             if not leader:
                 return jsonify({'message': '指定的队长不存在'}), 400
         
+        # 草稿允许不填获奖时间，使用当天日期作为占位值，避免数据库非空约束失败
+        award_date = data.get('award_date')
+        if award_date:
+            award_date = datetime.strptime(award_date, '%Y-%m-%d').date() if isinstance(award_date, str) else award_date
+        elif is_draft:
+            award_date = datetime.now().date()
+
         # 创建成果
+        type_value = data.get('type') or ('paper' if is_draft else '')
+        level_value = data.get('level') or ('school' if is_draft else '')
         achievement = Achievement(
             title=data.get('title', ''),
-            type=data.get('type', ''),
-            level=data.get('level', ''),
-            award_date=datetime.strptime(data['award_date'], '%Y-%m-%d').date() if data.get('award_date') and isinstance(data['award_date'], str) else data.get('award_date'),
+            type=type_value,
+            level=level_value,
+            award_date=award_date,
             supervisor=data.get('supervisor'),
             members=data.get('members'),
             class_id=user.class_id,
@@ -97,6 +115,11 @@ def create_achievement():
             evidence_files=data.get('evidence_files', []),
             status='draft' if is_draft else 'pending'
         )
+
+        if data.get('leader_id'):
+            leader = User.query.filter_by(user_id=data['leader_id'], role='team_leader').first()
+            if not leader:
+                return jsonify({'message': '指定的队长不存在'}), 400
         
         db.session.add(achievement)
         db.session.commit()
@@ -147,12 +170,20 @@ def update_achievement(achievement_id):
         if 'title' in data:
             achievement.title = data['title']
         if 'type' in data:
-            achievement.type = data['type']
+            if data['type']:
+                achievement.type = data['type']
+            elif is_draft and not achievement.type:
+                achievement.type = 'paper'
         if 'level' in data:
-            achievement.level = data['level']
+            if data['level']:
+                achievement.level = data['level']
+            elif is_draft and not achievement.level:
+                achievement.level = 'school'
         if 'award_date' in data:
             if data['award_date']:
                 achievement.award_date = datetime.strptime(data['award_date'], '%Y-%m-%d').date() if isinstance(data['award_date'], str) else data['award_date']
+            elif is_draft and not achievement.award_date:
+                achievement.award_date = datetime.now().date()
         if 'supervisor' in data:
             achievement.supervisor = data['supervisor']
         if 'leader_id' in data:
@@ -210,7 +241,19 @@ def delete_achievement(achievement_id):
         # 只有草稿状态的成果可以删除
         if achievement.status != 'draft':
             return jsonify({'message': '只能删除草稿状态的成果'}), 400
-        
+
+        # 删除草稿时清理本地佐证文件
+        for file_path in achievement.evidence_files or []:
+            if not file_path:
+                continue
+            file_name = os.path.basename(file_path)
+            file_full_path = os.path.join(current_app.config['UPLOAD_FOLDER'], file_name)
+            if os.path.exists(file_full_path):
+                try:
+                    os.remove(file_full_path)
+                except OSError:
+                    pass
+
         db.session.delete(achievement)
         db.session.commit()
         
@@ -259,6 +302,59 @@ def get_classes():
         
     except Exception as e:
         return jsonify({'message': f'获取班级列表失败: {str(e)}'}), 500
+
+@student_bp.route('/export', methods=['GET'])
+@jwt_required()
+def export_achievements():
+    """导出我的成果"""
+    try:
+        current_user_id = get_jwt_identity()
+        user = User.query.get(current_user_id)
+
+        if not user or user.role != 'student':
+            return jsonify({'message': '权限不足'}), 403
+
+        achievements = Achievement.query.filter_by(
+            submitter_id=current_user_id
+        ).order_by(Achievement.created_at.desc()).all()
+
+        rows = []
+        for achievement in achievements:
+            class_info = achievement.class_info
+            rows.append([
+                achievement.title,
+                achievement.type_display,
+                achievement.level_display,
+                achievement.award_date.isoformat() if achievement.award_date else '',
+                class_info.class_name if class_info else '',
+                class_info.college if class_info else '',
+                achievement.leader.name if getattr(achievement, 'leader', None) else '',
+                achievement.supervisor or '',
+                '，'.join(achievement.members or []),
+                achievement.status_display,
+                '是' if achievement.is_public else '否',
+                achievement.description or '',
+                achievement.remarks or '',
+                achievement.created_at.isoformat() if achievement.created_at else '',
+                achievement.updated_at.isoformat() if achievement.updated_at else '',
+            ])
+
+        stream = build_excel_workbook([
+            (
+                '我的成果',
+                ['成果名称', '类型', '级别', '获奖时间', '班级', '学院', '队长', '指导教师', '成员', '状态', '公开', '描述', '备注', '创建时间', '更新时间'],
+                rows,
+            )
+        ])
+        return send_file(
+            stream,
+            as_attachment=True,
+            download_name='我的成果导出.xlsx',
+            mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+        )
+        
+    except Exception as e:
+        return jsonify({'message': f'导出失败: {str(e)}'}), 500
 
 @student_bp.route('/statistics', methods=['GET'])
 @jwt_required()

@@ -16,6 +16,8 @@
         <el-table :data="classes" v-loading="classLoading" stripe>
           <el-table-column prop="class_name" label="班级名称" min-width="200" />
           <el-table-column prop="college" label="所属学院" min-width="180" />
+          <el-table-column prop="grade" label="年级" width="110" align="center" />
+          <el-table-column prop="major" label="专业" min-width="160" />
           <el-table-column prop="student_count" label="学生数量" width="120" align="center" />
           <el-table-column label="操作" width="180" align="center">
             <template #default="{ row }">
@@ -148,15 +150,23 @@
       width="500px"
       :before-close="closeClassDialog"
     >
-      <el-form :model="classForm" :rules="classRules" ref="classFormRef" label-width="100px">
-        <el-form-item label="班级名称" prop="class_name">
-          <el-input v-model="classForm.class_name" placeholder="请输入班级名称" />
-        </el-form-item>
-        
-        <el-form-item label="所属学院" prop="college">
-          <el-input v-model="classForm.college" placeholder="请输入所属学院" />
-        </el-form-item>
-      </el-form>
+        <el-form :model="classForm" :rules="classRules" ref="classFormRef" label-width="100px">
+          <el-form-item label="班级名称" prop="class_name">
+            <el-input v-model="classForm.class_name" placeholder="请输入班级名称" />
+          </el-form-item>
+          
+          <el-form-item label="所属学院" prop="college">
+            <el-input v-model="classForm.college" placeholder="请输入所属学院" />
+          </el-form-item>
+
+          <el-form-item label="年级" prop="grade">
+            <el-input v-model="classForm.grade" placeholder="请输入年级" />
+          </el-form-item>
+
+          <el-form-item label="专业" prop="major">
+            <el-input v-model="classForm.major" placeholder="请输入专业" />
+          </el-form-item>
+        </el-form>
       
       <template #footer>
         <div class="dialog-footer">
@@ -211,7 +221,9 @@ const levelInputRef = ref()
 // 班级表单
 const classForm = reactive({
   class_name: '',
-  college: ''
+  college: '',
+  grade: '',
+  major: ''
 })
 
 const classFormRef = ref()
@@ -262,7 +274,9 @@ const editClass = (cls) => {
   currentClass.value = cls
   Object.assign(classForm, {
     class_name: cls.class_name,
-    college: cls.college
+    college: cls.college,
+    grade: cls.grade || '',
+    major: cls.major || ''
   })
   classDialogVisible.value = true
 }
@@ -278,7 +292,9 @@ const closeClassDialog = () => {
 const resetClassForm = () => {
   Object.assign(classForm, {
     class_name: '',
-    college: ''
+    college: '',
+    grade: '',
+    major: ''
   })
 }
 

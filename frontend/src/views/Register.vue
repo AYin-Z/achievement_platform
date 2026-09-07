@@ -291,15 +291,3 @@ const startCas = () => {
   margin-top: 12px;
 }
 </style>
-const detectRoleByUid = (uid) => {
-  const s = String(uid || '')
-  return /^\d{12}$/.test(s) ? 'student' : 'leader'
-}
-
-const classIdValidator = (rule, value, callback) => {
-  if (form.role === 'student' && !value) {
-    callback(new Error('学生注册必须选择班级'))
-  } else {
-    callback()
-  }
-}

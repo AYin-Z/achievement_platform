@@ -1,9 +1,10 @@
-from flask import Blueprint, request, jsonify
+from flask import Blueprint, request, jsonify, send_file
 from flask_jwt_extended import jwt_required, get_jwt_identity
 from ..models.user import User
 from ..models.achievement import Achievement
 from ..models.class_model import Class
 from .. import db
+from ..utils.excel_export import build_excel_workbook
 
 admin_bp = Blueprint('admin', __name__)
 
@@ -43,10 +44,12 @@ def get_users():
             )
         
         # 排序
+        allowed_sort_fields = {'created_at', 'username', 'name', 'role', 'is_active'}
+        sort_column = getattr(User, sort_by) if sort_by in allowed_sort_fields else User.created_at
         if sort_order == 'desc':
-            query = query.order_by(getattr(User, sort_by).desc())
+            query = query.order_by(sort_column.desc())
         else:
-            query = query.order_by(getattr(User, sort_by))
+            query = query.order_by(sort_column)
         
         # 分页查询
         users = query.paginate(
@@ -124,8 +127,20 @@ def get_classes():
             return jsonify({'message': '权限不足'}), 403
         
         classes = Class.query.all()
+        class_counts = {
+            class_id: count
+            for class_id, count in db.session.query(
+                User.class_id,
+                db.func.count(User.user_id)
+            ).group_by(User.class_id).all()
+        }
+        class_list = []
+        for cls in classes:
+            class_dict = cls.to_dict()
+            class_dict['student_count'] = int(class_counts.get(cls.class_id, 0))
+            class_list.append(class_dict)
         return jsonify({
-            'classes': [cls.to_dict() for cls in classes]
+            'classes': class_list
         }), 200
         
     except Exception as e:
@@ -190,6 +205,10 @@ def update_class(class_id):
             cls.class_name = data['class_name']
         if 'college' in data:
             cls.college = data['college']
+        if 'grade' in data:
+            cls.grade = data['grade']
+        if 'major' in data:
+            cls.major = data['major']
         
         db.session.commit()
         
@@ -349,10 +368,117 @@ def export_data():
         
         if not user or user.role != 'admin':
             return jsonify({'message': '权限不足'}), 403
-        
-        # 这里可以实现Excel导出功能
-        # 暂时返回成功消息
-        return jsonify({'message': '导出功能开发中'}), 200
+
+        export_type = request.args.get('type', 'achievements')
+
+        def build_achievement_rows(achievements):
+            class_ids = {achievement.class_id for achievement in achievements if achievement.class_id}
+            user_ids = {
+                user_id
+                for achievement in achievements
+                for user_id in (achievement.leader_id, achievement.submitter_id)
+                if user_id
+            }
+            class_map = {
+                cls.class_id: cls
+                for cls in Class.query.filter(Class.class_id.in_(class_ids)).all()
+            } if class_ids else {}
+            user_map = {
+                item.user_id: item
+                for item in User.query.filter(User.user_id.in_(user_ids)).all()
+            } if user_ids else {}
+
+            rows = []
+            for achievement in achievements:
+                class_info = class_map.get(achievement.class_id)
+                leader = user_map.get(achievement.leader_id)
+                submitter = user_map.get(achievement.submitter_id)
+                rows.append([
+                    achievement.title,
+                    achievement.type_display,
+                    achievement.level_display,
+                    achievement.award_date.isoformat() if achievement.award_date else '',
+                    class_info.class_name if class_info else '',
+                    class_info.college if class_info else '',
+                    leader.name if leader else '',
+                    submitter.name if submitter else '',
+                    achievement.supervisor or '',
+                    '，'.join(achievement.members or []),
+                    achievement.status_display,
+                    '是' if achievement.is_public else '否',
+                    achievement.description or '',
+                    achievement.remarks or '',
+                    achievement.created_at.isoformat() if achievement.created_at else '',
+                ])
+            return rows
+
+        if export_type == 'all':
+            class_counts = {
+                class_id: count
+                for class_id, count in db.session.query(
+                    User.class_id,
+                    db.func.count(User.user_id)
+                ).group_by(User.class_id).all()
+            }
+            users = User.query.order_by(User.created_at.desc()).all()
+            classes = Class.query.order_by(Class.created_at.desc()).all()
+            achievements = Achievement.query.order_by(Achievement.created_at.desc()).all()
+            sheets = [
+                (
+                    '用户数据',
+                    ['用户名', '姓名', '角色', '班级', '学院', '状态', '创建时间'],
+                    [
+                        [
+                            item.username,
+                            item.name,
+                            {'student': '学生', 'team_leader': '队长', 'admin': '管理员'}.get(item.role, item.role),
+                            item.class_info.class_name if item.class_info else '',
+                            item.class_info.college if item.class_info else '',
+                            '启用' if item.is_active else '禁用',
+                            item.created_at.isoformat() if item.created_at else '',
+                        ]
+                        for item in users
+                    ]
+                ),
+                (
+                    '班级数据',
+                    ['班级名称', '学院', '年级', '专业', '学生数量'],
+                    [
+                        [
+                            item.class_name,
+                            item.college,
+                            item.grade or '',
+                            item.major or '',
+                            int(class_counts.get(item.class_id, 0)),
+                        ]
+                        for item in classes
+                    ]
+                ),
+                (
+                    '成果数据',
+                    ['成果名称', '类型', '级别', '获奖时间', '班级', '学院', '队长', '提交人', '指导教师', '成员', '状态', '公开', '描述', '备注', '创建时间'],
+                    build_achievement_rows(achievements),
+                ),
+            ]
+            filename = '系统数据导出.xlsx'
+        else:
+            achievements = Achievement.query.order_by(Achievement.created_at.desc()).all()
+            sheets = [
+                (
+                    '成果数据',
+                    ['成果名称', '类型', '级别', '获奖时间', '班级', '学院', '队长', '提交人', '指导教师', '成员', '状态', '公开', '描述', '备注', '创建时间'],
+                    build_achievement_rows(achievements),
+                )
+            ]
+            filename = '成果数据导出.xlsx'
+
+        stream = build_excel_workbook(sheets)
+        return send_file(
+            stream,
+            as_attachment=True,
+            download_name=filename,
+            mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+        )
         
     except Exception as e:
         return jsonify({'message': f'导出失败: {str(e)}'}), 500

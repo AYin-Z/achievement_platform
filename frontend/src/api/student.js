@@ -100,3 +100,15 @@ export function getStatistics() {
     method: 'get'
   })
 }
+
+/**
+ * 导出我的成果
+ */
+export function exportAchievements(params) {
+  return request({
+    url: '/student/export',
+    method: 'get',
+    params,
+    responseType: 'blob'
+  })
+}
