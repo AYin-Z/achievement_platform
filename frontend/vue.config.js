@@ -6,12 +6,21 @@ module.exports = defineConfig({
   // 开发服务器配置
   devServer: {
     port: 8080,
-    host: '0.0.0.0', // 允许局域网访问
-    open: true,
-    // 代理配置，解决跨域问题
+    host: '127.0.0.1',      // 仅本机监听；公网访问只经 cloudflared 隧道进入
+    open: false,
+    allowedHosts: 'all',    // 允许经隧道域名（*.trycloudflare.com）访问，否则报 Invalid Host header
+    historyApiFallback: { disableDotRule: true },  // vue-router history 模式下深链接/刷新不 404
+    hot: false,             // 关掉 HMR，避免隧道下的 websocket 连接告警
+    liveReload: false,
+    // 代理配置：/api 与 /uploads 都转发到本地后端，浏览器侧只需同源访问
     proxy: {
       '/api': {
-        target: 'http://121.194.211.93:5000',
+        target: 'http://127.0.0.1:5000',
+        changeOrigin: true,
+        secure: false
+      },
+      '/uploads': {
+        target: 'http://127.0.0.1:5000',
         changeOrigin: true,
         secure: false
       }

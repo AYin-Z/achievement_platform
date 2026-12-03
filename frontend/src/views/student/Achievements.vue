@@ -507,7 +507,7 @@ const isImageFile = (filePath) => {
 const getFileUrl = (filePath) => {
   // 如果是相对路径，添加基础URL
   if (filePath.startsWith('/')) {
-    return `http://121.194.211.93:5000${filePath}`
+    return filePath
   }
   return filePath
 }

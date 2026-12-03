@@ -5,7 +5,9 @@ import { getToken } from './auth'
 import router from '@/router'
 
 // 后端服务地址（统一前端请求入口）
-export const API_BASE = 'http://121.194.211.93:5000/api'
+// 默认使用相对路径，由当前站点的反向代理 / dev-server 转发到后端，
+// 避免硬编码内网 IP、明文 HTTP 与跨域问题（可用 VUE_APP_API_BASE 覆盖）。
+export const API_BASE = process.env.VUE_APP_API_BASE || '/api'
 
 // 创建axios实例
 const service = axios.create({
